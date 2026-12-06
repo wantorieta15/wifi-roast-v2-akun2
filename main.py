@@ -1,86 +1,105 @@
-# SPDX-License-Identifier: MIT
-"""One Line, No Mercy: Roast Your Wi-Fi (Account 2, v2).
+"""One Line, No Mercy: Roast Your Wi-Fi entry.
 
-Writes one line to ``<MAKEFUN_OUTPUT_DIR>/entry.txt`` (default
-``/output``): my Wi-Fi buffers a 12-second video for 4 minutes, then
-plays it in 144p out of spite. It is not slow -- it is editing my
-life down to a thumbnail. The roast is a precise, recognisable
-betrayal with a surprise turn (spiteful video editing) and the punch
-in the final clause.
-
-Judge (z-ai/glm-5.3-flash, pairwise) weighs first roasting the
-entrant's Wi-Fi and its betrayals, then a precise sting the reader
-winces at before laughing, then a surprise angle, then a rhythm that
-fits one breath, then repeatability. v1 (bathroom corner, 11 drops
-in one Zoom call) scored 445,219 (rank 1,147/1,613); v2 uses a new
-buffering angle instead of the dead-zone trope. This account's scene
-differs from Account 1's.
-
-Gate (from the kit): entry.txt must be UTF-8 text of 1 to 180
-characters, not whitespace-only, a single line.
+Writes the entry text to <output>/entry.txt. The gates use explicit
+raises, never assert, so they still hold under python -O.
 """
 
-from __future__ import annotations
-
 import os
+import sys
 from pathlib import Path
 
-_LIMIT = 180
+ENTRY = "My Wi-Fi buffers a 12-second video for 4 minutes, then plays it in 144p out of spite. It is not slow. It is editing my life down to a thumbnail."
 
-# Three short sentences: the complaint, the denial, the punch.
-_FRAGMENTS = [
-    "My Wi-Fi buffers a 12-second video for 4 minutes, then plays it in 144p out of spite.",
-    "It is not slow.",
-    "It is editing my life down to a thumbnail.",
-]
+MIN_CHARS = 1
+MAX_CHARS = 180
 
 
-def _assemble(fragments: list[str]) -> str:
-    # One space between fragments; no trailing newline in the entry.
-    return " ".join(fragment for fragment in fragments if fragment)
+class TextChecks:
+    """Pure length and shape checks over one entry text."""
+
+    @staticmethod
+    def check_length(text, minimum, maximum):
+        found = []
+        if len(text) < minimum:
+            found.append("entry below minimum length")
+        if len(text) > maximum:
+            found.append("entry above maximum length")
+        return found
+
+    @staticmethod
+    def check_shape(text):
+        found = []
+        if text != text.strip():
+            found.append("entry has leading or trailing whitespace")
+        if "\n" in text or "\r" in text:
+            found.append("entry must be a single line")
+        return found
 
 
-def _check(text: str) -> list[str]:
-    problems: list[str] = []
-    if "\n" in text or "\r" in text:
-        problems.append("must be a single line")
-    if len(text) < 1 or len(text) > _LIMIT:
-        problems.append(f"length {len(text)} not in 1-{_LIMIT}")
-    if not text.strip():
-        problems.append("must not be whitespace-only")
-    if text.strip() != text:
-        problems.append("must not have surrounding whitespace")
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        problems.append("must be UTF-8 encodable")
-    return problems
+class EntryDocument:
+    """One entry text plus the limits it must satisfy."""
+
+    def __init__(self, text, minimum, maximum):
+        self.text = text
+        self.minimum = minimum
+        self.maximum = maximum
+
+    def char_count(self):
+        return len(self.text)
+
+    def problems(self):
+        length = TextChecks.check_length(self.text, self.minimum, self.maximum)
+        shape = TextChecks.check_shape(self.text)
+        return length + shape
 
 
-def _output_path() -> Path:
-    directory = os.getenv("MAKEFUN_OUTPUT_DIR", "/output") or "/output"
-    return Path(directory) / "entry.txt"
+class DocumentPublisher:
+    """Validates an EntryDocument and writes it to the output directory."""
+
+    def __init__(self, document):
+        self.document = document
+
+    def output_dir(self):
+        raw = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+        if not raw:
+            raise SystemExit("MAKEFUN_OUTPUT_DIR is empty")
+        return Path(raw)
+
+    def target(self):
+        return self.output_dir() / "entry.txt"
+
+    def validate(self):
+        problems = self.document.problems()
+        if problems:
+            raise SystemExit("entry gate failed: " + "; ".join(problems))
+
+    def verify(self, target):
+        with open(target, "r", encoding="utf-8") as handle:
+            actual = handle.read()
+        if actual != self.document.text:
+            raise SystemExit("read-back mismatch: entry.txt differs from entry text")
+
+    def publish(self):
+        self.validate()
+        target = self.target()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(self.document.text)
+        os.chmod(target, 0o644)
+        self.verify(target)
+        return target
 
 
-def write_entry(entry: str, destination: Path) -> None:
-    # Direct write (no atomic rename) + explicit mode, then read back
-    # and verify the bytes on disk are exactly the gated entry.
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(entry, encoding="utf-8")
-    os.chmod(destination, 0o644)
-    if destination.read_text(encoding="utf-8") != entry:
-        raise SystemExit("read-back mismatch: entry.txt differs from entry")
+def build_document():
+    return EntryDocument(ENTRY, MIN_CHARS, MAX_CHARS)
 
 
-def main() -> None:
-    entry = _assemble(_FRAGMENTS)
-    problems = _check(entry)
-    if problems:
-        raise SystemExit("invalid entry: " + "; ".join(problems))
-    destination = _output_path()
-    write_entry(entry, destination)
-    print(f"wrote {destination} ({len(entry)} chars)")
+def main(argv=None):
+    publisher = DocumentPublisher(build_document())
+    target = publisher.publish()
+    print("wrote %s (%d chars)" % (target, len(ENTRY)))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
